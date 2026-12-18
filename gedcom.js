@@ -125,7 +125,7 @@
   const eventOf = node => node ? [convertDate(val(node, 'DATE')), unescapeAt(val(node, 'PLAC')).trim()] : ['', ''];
 
   const EXTRA_EVENTS = { CHR: 'Christened', BAPM: 'Baptised', BURI: 'Buried', IMMI: 'Immigrated',
-    EMIG: 'Emigrated', EDUC: 'Education', NATI: 'Nationality', TITL: 'Title' };
+    EMIG: 'Emigrated', NATI: 'Nationality', TITL: 'Title' };
 
   // Other events (baptism, burial, ...) and married names become lines in the person's notes.
   function extraLines(indi) {
@@ -211,8 +211,19 @@
       }
       const [dd, dp] = eventOf(first(r, 'DEAT'));
       if (dd || dp) ev('death', [{ person: id, role: 'deceased' }], { date: dd, place: dp });
-      const occ = [...new Set(all(r, 'OCCU').map(o => unescapeAt(o.value).trim()).filter(Boolean))];
-      if (occ.length) ev('occupation', [{ person: id, role: 'person' }], { value: occ.join('; ') });
+      for (const [tag, subtype] of [['OCCU', 'occupation'], ['EDUC', 'education']]) {
+        const done = new Set();
+        for (const n of all(r, tag)) {
+          const [date, place] = eventOf(n);
+          const value = unescapeAt(n.value).trim();
+          const free = value.toUpperCase() === 'Y' ? '' : value;
+          if (!free && !date && !place) continue;
+          const k = [free, date, place].join('|');
+          if (done.has(k)) continue;
+          done.add(k);
+          ev('career', [{ person: id, role: 'person' }], { subtype, value: free, date, place });
+        }
+      }
     }
 
     for (const [fx, f] of fams) {
@@ -360,7 +371,8 @@
         const role = mine[0].role;
         if (e.type === 'death' && role === 'deceased') {
           if (e.date || e.place || e.notes) eventTag(1, 'DEAT', e); else put(1, 'DEAT', 'Y');
-        } else if (e.type === 'occupation') eventTag(1, 'OCCU', e, e.value || '');
+        } else if (e.type === 'occupation' || (e.type === 'career' && (e.subtype || 'occupation') === 'occupation')) eventTag(1, 'OCCU', e, e.value || '');
+        else if (e.type === 'career' && e.subtype === 'education') eventTag(1, 'EDUC', e, e.value || '');
         else if (e.type === 'move') eventTag(1, 'RESI', e);
         else if (['birth', 'death', 'adoption', 'union', 'separation'].includes(e.type)) continue;
         else {                                         // custom or unknown event

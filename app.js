@@ -16,6 +16,7 @@
   let layoutMode = 'fit';       // how the next layout positions the view: fit | center | keep
   let lastOrigin = null;
   let tf = { x: 0, y: 0, k: 1 };
+  let view = ['start'];         // what the details panel shows: start | hint | person id | family id (re-rendered on language change)
   let currentData = null;       // last successfully loaded JSON (what "Download JSON" saves)
 
   const pairKey = (a, b) => [a, b].sort().join('|');
@@ -24,9 +25,16 @@
   const placeLink = place => {
     if (!place) return '';
     const url = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place);
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps">${esc(place)}</a>`;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" title="${esc(t('maps.open'))}">${esc(place)}</a>`;
   };
-  const typeLabel = t => { const s = String(t).replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
+  // Label of a stored type / subtype (marriage, divorce, ...): translated when known, else the key made readable.
+  const typeLabel = k => {
+    const key = 'type.' + String(k).replace(/[-_ ]/g, '');
+    const s = t(key);
+    if (s !== key) return s;
+    const w = String(k).replace(/_/g, ' ');
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  };
 
   // ---------- JSON -> Topola model ----------
   // Dates are shown exactly as stored (YYYY, YYYY-MM or YYYY-MM-DD), not reformatted for a locale.
@@ -53,7 +61,7 @@
     const list = data && data.people;
     if (!Array.isArray(list) || !list.length) throw new Error('JSON needs a non-empty "people" array');
     const ids = new Set(list.map(p => p.id));
-    const flat = new Map(list.map(p => [p.id, { ...p, name: personName(p), parents: [], adoptiveParents: [], adoptions: [], occupations: [] }]));
+    const flat = new Map(list.map(p => [p.id, { ...p, name: personName(p), parents: [], adoptiveParents: [], adoptions: [] }]));
     const seen = new Set();                       // for single-valued facts the first event in array order wins
     const unionList = [], seps = [];
     for (const e of data.events || []) {
@@ -73,8 +81,6 @@
         const p = flat.get(c);
         if (e.date) p.deathday = e.date;
         if (e.place) p.deathplace = e.place;
-      } else if (e.type === 'occupation') {
-        for (const c of roleIds(e, 'person', ids)) if (e.value) flat.get(c).occupations.push(e.value);
       } else if (e.type === 'adoption') {
         const [c] = roleIds(e, 'child', ids);
         if (!c) continue;
@@ -95,7 +101,6 @@
       if (u && !u.endDate) u.endDate = e.date || '';
     }
     for (const p of flat.values()) {
-      if (p.occupations.length) p.occupation = p.occupations.join(', ');
       for (const k of ['surname', 'given', 'display']) if (p[k] === undefined) delete p[k];
     }
     return { flat, marriages: unionList };
@@ -124,7 +129,7 @@
         ev('birth', [{ person: p.id, role: 'child' }, ...parents.map(x => ({ person: x, role: 'parent' }))], { date: p.birthday, place: p.birthplace });
       }
       if (p.deathday || p.deathplace) ev('death', [{ person: p.id, role: 'deceased' }], { date: p.deathday, place: p.deathplace });
-      if (p.occupation) ev('occupation', [{ person: p.id, role: 'person' }], { value: p.occupation });
+      if (p.occupation) ev('career', [{ person: p.id, role: 'person' }], { subtype: 'occupation', value: p.occupation });
       Object.keys(p).forEach(k => delete p[k]);
       Object.assign(p, q);
     }
@@ -232,7 +237,8 @@
     if (cached) {
       try { load(JSON.parse(cached)); return; } catch { /* fall through to the prompt */ }
     }
-    details.innerHTML = '<p class="hint">Click "Load JSON…" to choose a family tree file, "Import GEDCOM…" to start from a GEDCOM export, or use "Add person" below to start a new tree.</p><p class="hint">The file stays in your browser and is remembered for next time.</p>';
+    view = ['start'];
+    details.innerHTML = t('hint.start');
   }
 
   // Migration 0 -> 1: drops the obsolete `generation` field, and converts
@@ -284,6 +290,9 @@
     if (v > CURRENT_VERSION) throw new Error(`file version ${v} is newer than this app supports (version ${CURRENT_VERSION})`);
     delete data.title;                           // the page title is fixed
     for (; v < CURRENT_VERSION; v++) MIGRATIONS[v](data);
+    for (const e of data.events || []) {         // earlier version-2 files stored jobs as type "occupation"
+      if (e.type === 'occupation') { e.type = 'career'; e.subtype = 'occupation'; }
+    }
     data.version = CURRENT_VERSION;
   }
 
@@ -297,7 +306,8 @@
     fillPersonList();
     if (chart) chart.dispose();
     chart = createChart({ svg: chartG, config: chartConfig() });
-    details.innerHTML = '<p class="hint">Click a person to centre the tree on them and see their details.</p>';
+    view = ['hint'];
+    details.innerHTML = t('hint.person');
     refresh('fit');
     currentData = data;
   }
@@ -393,7 +403,7 @@
       const text = await f.text();
       load(JSON.parse(text));
       cacheSet(text);                      // reopen without a server next time
-    } catch (e) { notify(`Invalid file: ${e.message}`, true); }
+    } catch (e) { notify(t('err.invalidFile', { msg: e.message }), true); }
     ev.target.value = '';
   });
 
@@ -402,15 +412,15 @@
     const f = ev.target.files[0];
     ev.target.value = '';
     if (!f) return;
-    if (currentData && !confirm('Importing a GEDCOM file replaces the family tree currently shown, including any edits you made. This cannot be undone. Use "Download JSON" first if you want to keep it.\n\nContinue?')) return;
+    if (currentData && !confirm(t('confirm.import'))) return;
     try {
       const { data, warnings, counts } = parseGedcom(await f.arrayBuffer());
       load(data);
       cacheSet(JSON.stringify(currentData));
       for (const w of warnings) console.warn('GEDCOM:', w);
-      notify(`Imported ${counts.people} people and ${counts.unions} marriages/partnerships.` +
-        (warnings.length ? ` ${warnings.length} warning(s) in the browser console.` : ''));
-    } catch (e) { notify(`Import failed: ${e.message}`, true); }
+      notify(t('toast.imported', { people: counts.people, unions: counts.unions }) +
+        (warnings.length ? t('toast.importWarnings', { n: warnings.length }) : ''));
+    } catch (e) { notify(t('err.importFailed', { msg: e.message }), true); }
   });
 
   function saveFile(name, text, type) {
@@ -421,14 +431,14 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    notify(`Downloaded ${name}.`);
+    notify(t('toast.downloaded', { name }));
   }
   $('download').addEventListener('click', () => {
-    if (!currentData) { notify('Nothing to download: load or add data first.', true); return; }
+    if (!currentData) { notify(t('toast.nothingDownload'), true); return; }
     saveFile('family.json', JSON.stringify({ version: CURRENT_VERSION, ...currentData }, null, 2) + '\n', 'application/json');
   });
   $('exportGedcom').addEventListener('click', () => {
-    if (!currentData) { notify('Nothing to export: load or add data first.', true); return; }
+    if (!currentData) { notify(t('toast.nothingExport'), true); return; }
     saveFile('family.ged', exportGedcom(currentData), 'text/plain;charset=utf-8');
   });
 
@@ -438,30 +448,30 @@
   // Toast messages: successes fade after 4 s, errors stay until dismissed, `sticky` ones (progress) are removed by the caller.
   function notify(msg, isError = false, sticky = false) {
     const box = $('toasts');
-    const t = document.createElement('div');
-    t.className = 'toast' + (isError ? ' error' : '');
-    t.setAttribute('role', isError ? 'alert' : 'status');
+    const toast = document.createElement('div');
+    toast.className = 'toast' + (isError ? ' error' : '');
+    toast.setAttribute('role', isError ? 'alert' : 'status');
     const text = document.createElement('span');
     text.textContent = msg;
     const x = document.createElement('button');
     x.type = 'button'; x.className = 'toast-close'; x.textContent = '\u00D7';
-    x.setAttribute('aria-label', 'Dismiss message');
-    x.addEventListener('click', () => t.remove());
-    t.append(text, x);
-    box.appendChild(t);
-    if (!isError && !sticky) setTimeout(() => t.remove(), 4000);
+    x.setAttribute('aria-label', t('toast.dismiss'));
+    x.addEventListener('click', () => toast.remove());
+    toast.append(text, x);
+    box.appendChild(toast);
+    if (!isError && !sticky) setTimeout(() => toast.remove(), 4000);
     while (box.children.length > 4) box.firstElementChild.remove();
-    return t;
+    return toast;
   }
 
   // ---------- editing ----------
   // Edits change `currentData` (the raw JSON), then the whole model is rebuilt via load().
   // Changes are kept in this browser's localStorage; "Download JSON" saves them to a file.
-  const GENDERS = [['male', 'Male'], ['female', 'Female'], ['', 'Unknown']];
-  const REL_TYPES = [['marriage', 'Marriage'], ['partnership', 'Partnership']];
+  const genders = () => [['male', t('gender.male')], ['female', t('gender.female')], ['', t('gender.unknown')]];
+  const relTypes = () => [['marriage', typeLabel('marriage')], ['partnership', typeLabel('partnership')]];
   const DATE_RE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
-  const DATE_MSG = 'Dates use YYYY, YYYY-MM or YYYY-MM-DD.';
-  
+  const dateMsg = () => t('date.msg');
+
   const rawPerson = id => currentData && currentData.people.find(p => p.id === id);
   const rawMarriage = id => marriagesList.find(m => m.id === id) || null;
   const nextId = (prefix, taken) => { let n = taken.size + 1; while (taken.has(prefix + n)) n++; return prefix + n; };
@@ -506,7 +516,7 @@
   let formSubmit = null;
   // Fields may be dynamic: `label`/`options` can be functions of the current values, and `when(values)`
   // returning false disables the field (its value is then ignored).
-  function openForm({ title, submit = 'Save', fields, onSubmit }) {
+  function openForm({ title, submit = t('btn.save'), fields, onSubmit }) {
     $('editTitle').textContent = title;
     $('editSubmit').textContent = submit;
     $('editMsg').textContent = '';
@@ -523,7 +533,7 @@
         input = `<select id="${id}">${optionsHtml(optionsOf(f, initial), f.value || '')}</select>`;
       } else if (f.type === 'person') {
         const p = people.get(f.value);
-        input = `<input id="${id}" type="text" list="${f.list || 'people-list'}" autocomplete="off" placeholder="Type to search…" value="${esc(p ? personLabel(p) : '')}"${f.required ? ' required' : ''}>`;
+        input = `<input id="${id}" type="text" list="${f.list || 'people-list'}" autocomplete="off" placeholder="${esc(t('f.typeSearch'))}" value="${esc(p ? personLabel(p) : '')}"${f.required ? ' required' : ''}>`;
       } else {
         input = `<input id="${id}" type="text" autocomplete="off" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}"${f.required ? ' required' : ''}>`;
       }
@@ -537,10 +547,10 @@
         const raw = el.disabled ? '' : el.value.trim();
         if (f.type === 'person') {
           const id = raw ? gotoMap.get(raw) : '';
-          if (raw && !id && strict) return { error: `Pick "${labelOf(f, v)}" from the suggestion list.` };
+          if (raw && !id && strict) return { error: t('err.pickFrom', { label: labelOf(f, v) }) };
           v[f.name] = id || '';
         } else v[f.name] = raw;
-        if (strict && f.required && !el.disabled && !v[f.name]) return { error: `${labelOf(f, v)} is required.` };
+        if (strict && f.required && !el.disabled && !v[f.name]) return { error: t('err.required', { label: labelOf(f, v) }) };
       }
       return { values: v };
     };
@@ -578,16 +588,16 @@
   // "Add/Edit person" covers the base record only; everything that happens (birth, parents, death, ...) is an event.
   function personFields(p) {
     return [
-      { name: 'surname', label: 'Surname', value: p.surname },
-      { name: 'given', label: 'Given names', value: p.given },
-      { name: 'gender', label: 'Gender', type: 'select', options: GENDERS, value: p.gender || '' },
-      { name: 'display', label: 'Display name (optional override)', value: p.display },
-      { name: 'notes', label: 'Notes', wide: true, value: p.notes },
+      { name: 'surname', label: t('f.surname'), value: p.surname },
+      { name: 'given', label: t('f.given'), value: p.given },
+      { name: 'gender', label: t('f.gender'), type: 'select', options: genders(), value: p.gender || '' },
+      { name: 'display', label: t('f.display'), value: p.display },
+      { name: 'notes', label: t('f.notes'), wide: true, value: p.notes },
     ];
   }
   // Returns an error string or undefined.
   function validatePerson(id, v) {
-    if (!v.surname && !v.given && !v.display) return 'Enter a surname or given name.';
+    if (!v.surname && !v.given && !v.display) return t('err.needName');
   }
   // Writes form values into the raw person `target`. Events are not touched.
   function writePerson(target, v) {
@@ -597,7 +607,7 @@
 
   function addPerson() {
     openForm({
-      title: 'Add person', submit: 'Add', fields: personFields({}),
+      title: t('dlg.addPerson'), submit: t('btn.add'), fields: personFields({}),
       onSubmit: v => {
         const data = currentData || { version: CURRENT_VERSION, people: [], events: [] };
         const prev = currentData;
@@ -616,7 +626,7 @@
     const p = rawPerson(id);
     if (!p) return;
     openForm({
-      title: 'Edit person', fields: personFields(people.get(id)),
+      title: t('dlg.editPerson'), fields: personFields(people.get(id)),
       onSubmit: v => {
         const err = validatePerson(id, v);
         if (err) return err;
@@ -628,11 +638,11 @@
   function deletePerson(id) {
     const p = rawPerson(id);
     if (!p) return;
-    if (currentData.people.length <= 1) { notify('Cannot delete the only person in the tree.', true); return; }
+    if (currentData.people.length <= 1) { notify(t('toast.onlyPerson'), true); return; }
     const flat = people.get(id);
     const marr = marriagesList.filter(m => m.partners.includes(id)).length;
     const kids = [...people.values()].filter(x => x.parents.includes(id)).length;
-    if (!confirm(`Delete ${flat.name}?\n\nThis also removes ${marr} marriage/partnership record(s) and unlinks ${kids} child(ren). The children themselves are kept.`)) return;
+    if (!confirm(t('confirm.deletePerson', { name: flat.name, marr, kids }))) return;
     const removedUnions = new Set(eventList().filter(e => e.type === 'union' && hasRole(e, 'partner', id)).map(e => e.id));
     const next = [...flat.parents, ...flat.adoptiveParents].find(x => rawPerson(x)) || currentData.people.find(x => x !== p).id;
     currentData.events = eventList().filter(e => {
@@ -652,19 +662,20 @@
   // ----- relations: union / separation events (parents are part of the birth event) -----
   // opts: { marriage (existing derived union to edit), vals (prefill) }
   function relationForm({ marriage = null, vals = {} } = {}) {
-    if (!currentData || currentData.people.length < 2) { notify('Add at least two people before adding a relation.', true); return; }
+    if (!currentData || currentData.people.length < 2) { notify(t('toast.needTwo'), true); return; }
     const src = marriage || vals;
     const type = src.type || 'marriage';
-    const types = REL_TYPES.some(([t]) => t === type) ? REL_TYPES : [...REL_TYPES, [type, typeLabel(type)]];
+    const rels = relTypes();
+    const types = rels.some(([k]) => k === type) ? rels : [...rels, [type, typeLabel(type)]];
     openForm({
-      title: marriage ? 'Edit relation' : 'Add relation', submit: marriage ? 'Save' : 'Add',
+      title: t(marriage ? 'dlg.editRelation' : 'dlg.addRelation'), submit: t(marriage ? 'btn.save' : 'btn.add'),
       fields: [
-        { name: 'a', label: 'Person 1', type: 'person', required: true, value: marriage ? marriage.partners[0] : vals.a },
-        { name: 'b', label: 'Person 2', type: 'person', required: true, value: marriage ? marriage.partners[1] : vals.b },
-        { name: 'type', label: 'Type', type: 'select', options: types, value: type },
-        { name: 'date', label: 'Date', value: src.date, placeholder: 'YYYY-MM-DD' },
-        { name: 'place', label: 'Place', value: src.place },
-        { name: 'endDate', label: 'End date', value: src.endDate, placeholder: 'YYYY-MM-DD' },
+        { name: 'a', label: t('f.person1'), type: 'person', required: true, value: marriage ? marriage.partners[0] : vals.a },
+        { name: 'b', label: t('f.person2'), type: 'person', required: true, value: marriage ? marriage.partners[1] : vals.b },
+        { name: 'type', label: t('f.type'), type: 'select', options: types, value: type },
+        { name: 'date', label: t('f.date'), value: src.date, placeholder: 'YYYY-MM-DD' },
+        { name: 'place', label: t('f.place'), value: src.place },
+        { name: 'endDate', label: t('f.endDate'), value: src.endDate, placeholder: 'YYYY-MM-DD' },
       ],
       onSubmit: v => saveMarriage(marriage, v),
     });
@@ -675,11 +686,11 @@
     (e.union === u.id || (!e.union && (e.participants || []).map(x => x.person).sort().join('|') === u.participants.map(x => x.person).sort().join('|'))));
 
   function saveMarriage(m, v) {
-    if (v.a === v.b) return 'Choose two different people.';
-    if (v.date && !(m && v.date === m.date) && !DATE_RE.test(v.date)) return DATE_MSG;
-    if (v.endDate && !(m && v.endDate === m.endDate) && !DATE_RE.test(v.endDate)) return DATE_MSG;
+    if (v.a === v.b) return t('err.differentTwo');
+    if (v.date && !(m && v.date === m.date) && !DATE_RE.test(v.date)) return dateMsg();
+    if (v.endDate && !(m && v.endDate === m.endDate) && !DATE_RE.test(v.endDate)) return dateMsg();
     if (marriagesList.some(x => x !== m && pairKey(x.partners[0], x.partners[1]) === pairKey(v.a, v.b))) {
-      return 'These two people already have a marriage/partnership recorded. Edit that one instead.';
+      return t('err.relExists');
     }
     const parts = [{ person: v.a, role: 'partner' }, { person: v.b, role: 'partner' }];
     let u = m && eventList().find(e => e.id === m.id);
@@ -703,7 +714,7 @@
   function deleteMarriage(id) {
     const m = rawMarriage(id);
     if (!m) return;
-    if (!confirm(`Delete the marriage/partnership between ${nameOf(m.partners[0])} and ${nameOf(m.partners[1])}?\n\nBoth people are kept. If they have children together, the link between the parents stays as an unrecorded partnership; to remove that too, change the children's birth parents.`)) return;
+    if (!confirm(t('confirm.deleteMarriage', { a: nameOf(m.partners[0]), b: nameOf(m.partners[1]) }))) return;
     const u = eventList().find(e => e.id === id);
     separationsOf(u).forEach(dropEvent);
     dropEvent(u);
@@ -713,18 +724,20 @@
   // ----- add an event to a person -----
   // One entry per event type, mirroring the data model: which subtypes it has, which other people it
   // takes (and as which role), and which of value / label / place it needs. Fields it doesn't use are disabled.
-  const EVENT_FORM = {
-    birth: { label: 'Birth', self: 'child', role: 'parent', people: ['Parent 1', 'Parent 2'], single: true, parentage: true },
-    death: { label: 'Death', self: 'deceased', people: [], single: true },
-    union: { label: 'Union', self: 'partner', role: 'partner', people: ['Partner'], needPeople: 1,
-      subtypes: [['marriage', 'Marriage'], ['partnership', 'Partnership']] },
-    separation: { label: 'Separation', self: 'partner', role: 'partner', people: ['Former partner'], needPeople: 1,
-      subtypes: [['divorce', 'Divorce'], ['annulment', 'Annulment'], ['breakup', 'Break-up']] },
-    adoption: { label: 'Adoption', self: 'child', role: 'parent', people: ['Adoptive parent 1', 'Adoptive parent 2', 'Adoptive parent 3'], needPeople: 1, parentage: true },
-    occupation: { label: 'Occupation', self: 'person', people: [], value: 'Occupation', needValue: true },
-    move: { label: 'Move', self: 'person', people: [], needPlace: true, placeLabel: 'Moved to (place)' },
-    custom: { label: 'Custom', self: 'person', people: [], label2: 'Event name', value: 'Details' },
-  };
+  const eventForm = () => ({
+    birth: { label: t('type.birth'), self: 'child', role: 'parent', people: [t('ev.parent1'), t('ev.parent2')], single: true, parentage: true },
+    death: { label: t('type.death'), self: 'deceased', people: [], single: true },
+    union: { label: t('type.union'), self: 'partner', role: 'partner', people: [t('ev.partner')], needPeople: 1,
+      subtypes: [['marriage', typeLabel('marriage')], ['partnership', typeLabel('partnership')]] },
+    separation: { label: t('type.separation'), self: 'partner', role: 'partner', people: [t('ev.formerPartner')], needPeople: 1,
+      subtypes: [['divorce', typeLabel('divorce')], ['annulment', typeLabel('annulment')], ['breakup', typeLabel('breakup')]] },
+    adoption: { label: t('type.adoption'), self: 'child', role: 'parent', people: [t('ev.adoptiveParent1'), t('ev.adoptiveParent2'), t('ev.adoptiveParent3')], needPeople: 1, parentage: true },
+    career: { label: t('type.career'), self: 'person', people: [], needValue: true,
+      subtypes: [['occupation', typeLabel('occupation')], ['education', typeLabel('education')]],
+      value: v => v.subtype === 'education' ? t('ev.schoolDegree') : t('type.occupation') },
+    move: { label: t('type.move'), self: 'person', people: [], needPlace: true, placeLabel: t('ev.movedTo') },
+    custom: { label: t('type.custom'), self: 'person', people: [], label2: t('f.eventName'), value: t('f.details') },
+  });
   const EVENT_KEY_ORDER = ['id', 'type', 'subtype', 'date', 'place', 'value', 'label', 'notes', 'union', 'participants'];
 
   // Add an event for person `id`, or (with `eventId`) edit that existing event, seen from `id`'s side.
@@ -732,47 +745,49 @@
     if (!rawPerson(id)) return;
     const existing = eventId ? eventList().find(e => e.id === eventId) : null;
     if (eventId && !existing) return;
-    const ed = existing ? EVENT_FORM[existing.type] : null;
+    const EF = eventForm();
+    const ed = existing ? EF[existing.type] : null;
     const oldOthers = existing ? existing.participants.filter(x => x.role === ed.role && x.person !== id).map(x => x.person) : [];
-    const def = v => EVENT_FORM[v.type] || EVENT_FORM.birth;
+    const def = v => EF[v.type] || EF.birth;
+    const valueLabel = v => { const x = def(v).value; return (typeof x === 'function' ? x(v) : x) || t('f.value'); };
     const slot = i => ({
       name: 'p' + i, type: 'person',
-      label: v => def(v).people[i] || 'Other person',
+      label: v => def(v).people[i] || t('f.otherPerson'),
       when: v => i < def(v).people.length,
     });
     openForm({
-      title: existing ? `Edit ${ed.label.toLowerCase()} event of ${nameOf(id)}` : `Add event for ${nameOf(id)}`,
-      submit: existing ? 'Save' : 'Add',
+      title: existing ? t('dlg.editEvent', { kind: ed.label.toLowerCase(), name: nameOf(id) }) : t('dlg.addEvent', { name: nameOf(id) }),
+      submit: t(existing ? 'btn.save' : 'btn.add'),
       fields: [
-        { name: 'type', label: 'Type', type: 'select', value: existing ? existing.type : 'union',
-          options: existing ? [[existing.type, ed.label]] : Object.entries(EVENT_FORM).map(([k, d]) => [k, d.label]) },
-        { name: 'subtype', label: 'Subtype', type: 'select', value: existing ? existing.subtype : '',
+        { name: 'type', label: t('f.type'), type: 'select', value: existing ? existing.type : 'union',
+          options: existing ? [[existing.type, ed.label]] : Object.entries(EF).map(([k, d]) => [k, d.label]) },
+        { name: 'subtype', label: t('f.subtype'), type: 'select', value: existing ? existing.subtype : '',
           options: v => (def(v).subtypes || [['', '—']]), when: v => !!def(v).subtypes },
         { ...slot(0), value: oldOthers[0] }, { ...slot(1), value: oldOthers[1] }, { ...slot(2), value: oldOthers[2] },
-        { name: 'label', label: 'Event name', value: existing && existing.label, when: v => !!def(v).label2 },
-        { name: 'value', label: v => def(v).value || 'Value', value: existing && existing.value, when: v => !!def(v).value },
-        { name: 'date', label: 'Date', placeholder: 'YYYY-MM-DD', value: existing && existing.date },
-        { name: 'place', label: v => def(v).placeLabel || 'Place', value: existing && existing.place },
-        { name: 'notes', label: 'Notes', wide: true, value: existing && existing.notes },
+        { name: 'label', label: t('f.eventName'), value: existing && existing.label, when: v => !!def(v).label2 },
+        { name: 'value', label: v => valueLabel(v), value: existing && existing.value, when: v => !!def(v).value },
+        { name: 'date', label: t('f.date'), placeholder: 'YYYY-MM-DD', value: existing && existing.date },
+        { name: 'place', label: v => def(v).placeLabel || t('f.place'), value: existing && existing.place },
+        { name: 'notes', label: t('f.notes'), wide: true, value: existing && existing.notes },
       ],
       onSubmit: v => {
         const d = def(v);
         const others = [v.p0, v.p1, v.p2].filter(Boolean);
-        if (v.date && v.date !== (existing && existing.date) && !DATE_RE.test(v.date)) return DATE_MSG;
-        if (d.needPeople && others.length < d.needPeople) return `${d.people[0]} is required.`;
-        if (d.label2 && !v.label) return `${d.label2} is required.`;
-        if (d.needValue && !v.value) return `${d.value} is required.`;
-        if (d.needPlace && !v.place) return `${d.placeLabel} is required.`;
-        if (new Set(others).size !== others.length) return 'Choose different people.';
-        if (others.includes(id)) return 'Choose a different person than the one being edited.';
-        if (d.single && !existing && findEvent(v.type, d.self, id)) return `This person already has a ${d.label.toLowerCase()} event.`;
-        if (d.parentage) for (const x of others) if (isAncestor(id, x)) return `${nameOf(x)} is a descendant of ${nameOf(id)}; that would create a loop.`;
+        if (v.date && v.date !== (existing && existing.date) && !DATE_RE.test(v.date)) return dateMsg();
+        if (d.needPeople && others.length < d.needPeople) return t('err.required', { label: d.people[0] });
+        if (d.label2 && !v.label) return t('err.required', { label: d.label2 });
+        if (d.needValue && !v.value) return t('err.required', { label: valueLabel(v) });
+        if (d.needPlace && !v.place) return t('err.required', { label: d.placeLabel });
+        if (new Set(others).size !== others.length) return t('err.differentPeople');
+        if (others.includes(id)) return t('err.differentFromEdited');
+        if (d.single && !existing && findEvent(v.type, d.self, id)) return t('err.alreadyHas', { kind: d.label.toLowerCase() });
+        if (d.parentage) for (const x of others) if (isAncestor(id, x)) return t('err.loop', { name: nameOf(x), other: nameOf(id) });
         const e = { id: existing ? existing.id : nextEventId(), type: v.type };
         if (d.subtypes) e.subtype = v.subtype;
         for (const k of ['date', 'place', 'value', 'label', 'notes']) if (v[k]) e[k] = v[k];
         if (v.type === 'union' || v.type === 'separation') {
           const u = marriagesList.find(x => pairKey(x.partners[0], x.partners[1]) === pairKey(id, others[0]));
-          if (v.type === 'union' && u && (!existing || u.id !== existing.id)) return 'These two people already have a marriage/partnership recorded.';
+          if (v.type === 'union' && u && (!existing || u.id !== existing.id)) return t('err.unionExists');
           if (v.type === 'separation' && u) e.union = u.id;
         }
         // keep what the form doesn't show: surrogate/donor on a birth, and adoptive parents beyond the third
@@ -791,8 +806,9 @@
     const e = eventList().find(x => x.id === eventId);
     if (!e) return;
     const names = [...new Set(e.participants.map(x => nameOf(x.person)))].join(', ');
-    const extra = e.type === 'birth' ? '\n\nThis also removes the recorded parents of the child.' : e.type === 'union' ? '\n\nA separation linked to it is removed too.' : '';
-    if (!confirm(`Delete this ${EVENT_FORM[e.type] ? EVENT_FORM[e.type].label.toLowerCase() : e.type} event${e.date ? ` (${e.date})` : ''}?\nParticipants: ${names}.${extra}`)) return;
+    const extra = e.type === 'birth' ? t('confirm.extraBirth') : e.type === 'union' ? t('confirm.extraUnion') : '';
+    const kind = (eventForm()[e.type] ? eventForm()[e.type].label : e.type).toLowerCase();
+    if (!confirm(t('confirm.deleteEvent', { kind, date: e.date ? ` (${e.date})` : '', names, extra }))) return;
     if (e.type === 'union') separationsOf({ id: e.id, participants: e.participants }).forEach(dropEvent);
     dropEvent(e);
     const keep = (e.participants.find(x => people.has(x.person)) || {}).person;
@@ -802,8 +818,8 @@
   // ----- buttons in the details panel -----
   const ebtn = (act, label, attrs = '', cls = '') => `<button type="button" class="btn ${cls}" data-act="${act}" ${attrs}>${label}</button>`;
   const personActionsHtml = id => `<div class="edit-actions top">
-    ${ebtn('editPerson', 'Edit person', `data-id="${esc(id)}"`)}
-    ${ebtn('deletePerson', 'Delete person', `data-id="${esc(id)}"`, 'danger push-right')}</div>`;
+    ${ebtn('editPerson', t('btn.editPerson'), `data-id="${esc(id)}"`)}
+    ${ebtn('deletePerson', t('btn.deletePerson'), `data-id="${esc(id)}"`, 'danger push-right')}</div>`;
   // A titled section of the details panel; `action` is an optional button shown at the right of the header.
   const sec = (title, body, action = '') =>
     `<section class="info-section"><div class="section-head"><h3>${title}</h3>${action}</div>${body}</section>`;
@@ -812,13 +828,13 @@
     for (const u of p.unions) {
       const other = link(u.partners.find(x => x !== p.id));
       if (u.implicit) {
-        items.push(`<li>Partner: ${other}<br><small>no marriage recorded</small></li>`);
+        items.push(`<li>${t('rel.partner', { name: other })}<br><small>${esc(t('rel.noMarriage'))}</small></li>`);
         continue;
       }
-      const bits = [u.date && esc(u.date), placeLink(u.place), u.endDate && `ended ${esc(u.endDate)}`].filter(Boolean).join(' · ');
-      items.push(`<li><div>${esc(typeLabel(u.type))} with ${other}${bits ? `<small>${bits}</small>` : ''}</div></li>`);
+      const bits = [u.date && esc(u.date), placeLink(u.place), u.endDate && esc(t('rel.ended', { date: u.endDate }))].filter(Boolean).join(' · ');
+      items.push(`<li><div>${t('rel.with', { type: esc(typeLabel(u.type)), name: other })}${bits ? `<small>${bits}</small>` : ''}</div></li>`);
     }
-    return items.length ? sec('Relationships', `<ul class="rel-list">${items.join('')}</ul>`) : '';
+    return items.length ? sec(esc(t('sec.relationships')), `<ul class="rel-list">${items.join('')}</ul>`) : '';
   }
   // Every event the person takes part in, oldest first; undated events follow in file order.
   // Inline SVG icons (stroke = the event colour), so they look the same on every system and never turn into emoji.
@@ -830,6 +846,7 @@
     union: svgIcon('<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/>'),
     separation: svgIcon('<circle cx="6.5" cy="12" r="4"/><circle cx="17.5" cy="12" r="4"/>'),
     adoption: svgIcon('<path d="M12 20s-7.5-4.5-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.5-7.5 10-7.5 10z"/>'),
+    education: svgIcon('<path d="M2.5 9.5L12 5l9.5 4.5L12 14z"/><path d="M6.5 11.8V16c0 1.2 2.5 2.5 5.5 2.5s5.5-1.3 5.5-2.5v-4.2"/>'),
     occupation: svgIcon('<rect x="3.5" y="8" width="17" height="11" rx="2"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2M3.5 13.5h17"/>'),
     move: svgIcon('<path d="M4 12h15M13 6l6 6-6 6"/>'),
   };
@@ -857,7 +874,7 @@
         if (e[1] === b[1] && !(b[2] && e[2])) exact = false;   // same month, day unknown: could go either way
       }
       if (age < 0) return '';
-      return `${exact ? '' : '~'}${age} yrs`;
+      return (exact ? '' : '~') + t('tl.age', { n: age });
     };
     const rows = [];
     for (const e of (currentData && currentData.events) || []) {
@@ -869,31 +886,31 @@
       let text, kind = e.type;
       switch (e.type) {
         case 'birth':
-          if (role === 'child') { if (!e.date && !hasPlace) continue; text = 'Born'; }
-          else { const c = others('child'); if (!c.length) continue; text = `Child born: ${c.map(link).join(', ')}`; kind = 'childbirth'; }
+          if (role === 'child') { if (!e.date && !hasPlace) continue; text = esc(t('tl.born')); }
+          else { const c = others('child'); if (!c.length) continue; text = t('tl.childBorn', { names: c.map(link).join(', ') }); kind = 'childbirth'; }
           break;
-        case 'death': text = 'Died'; break;
-        case 'union': text = `${typeLabel(e.subtype || 'partnership')} with ${others('partner').map(link).join(', ')}`; break;
-        case 'separation': text = `${typeLabel(e.subtype || 'separation')} from ${others('partner').map(link).join(', ')}`; break;
+        case 'death': text = esc(t('tl.died')); break;
+        case 'union': text = t('tl.unionWith', { type: esc(typeLabel(e.subtype || 'partnership')), names: others('partner').map(link).join(', ') }); break;
+        case 'separation': text = t('tl.sepFrom', { type: esc(typeLabel(e.subtype || 'separation')), names: others('partner').map(link).join(', ') }); break;
         case 'adoption':
-          if (role === 'child') text = `Adopted by ${others('parent').map(link).join(', ')}`;
-          else text = `Adopted child: ${others('child').map(link).join(', ')}`;
+          if (role === 'child') text = t('tl.adoptedBy', { names: others('parent').map(link).join(', ') });
+          else text = t('tl.adoptedChild', { names: others('child').map(link).join(', ') });
           break;
-        case 'occupation': text = 'Occupation'; break;
-        case 'move': text = 'Moved'; break;
+        case 'career': kind = e.subtype === 'education' ? 'education' : 'occupation'; text = esc(t(kind === 'education' ? 'tl.graduation' : 'tl.occupation')); break;
+        case 'move': text = esc(t('tl.moved')); break;
         default: text = esc(label(e));
       }
       // a parent's row for a child's birth/adoption is edited from the child's side
       const viewId = (e.type === 'birth' || e.type === 'adoption') && role === 'parent' ? (roleIds(e, 'child', people)[0] || p.id) : p.id;
-      rows.push({ id: e.id, viewId, kind, date: e.date || '', age: kind === 'birth' ? '0 yrs' : ageAt(e.date), text, value: e.value, place: e.place, notes: e.notes });
+      rows.push({ id: e.id, viewId, kind, date: e.date || '', age: kind === 'birth' ? t('tl.age', { n: 0 }) : ageAt(e.date), text, value: e.value, place: e.place, notes: e.notes });
     }
     const dated = rows.filter(r => r.date).sort((a, b) => key(a.date).localeCompare(key(b.date)));
-    const items = [...dated, ...rows.filter(r => !r.date)].map((r, i) => `<li class="ev ev-${esc(r.kind)}${i < dated.length - 1 ? ' linked' : ''}"><span class="ev-mark" title="${esc(typeLabel(r.kind === 'childbirth' ? 'child born' : r.kind))}" aria-hidden="true">${EV_ICONS[r.kind] || EV_ICON_DEFAULT}</span>
-      <span class="ev-date">${r.age ? `<strong title="Age at this event">${r.age}</strong><small>${esc(r.date)}</small>` : r.date ? `<strong>${esc(r.date)}</strong>` : '<em>date unknown</em>'}</span>
+    const items = [...dated, ...rows.filter(r => !r.date)].map((r, i) => `<li class="ev ev-${esc(r.kind)}${i < dated.length - 1 ? ' linked' : ''}${i === dated.length && dated.length ? ' undated-start' : ''}"><span class="ev-mark" title="${esc(typeLabel(r.kind))}" aria-hidden="true">${EV_ICONS[r.kind] || EV_ICON_DEFAULT}</span>
+      <span class="ev-date">${r.age ? `<strong title="${esc(t('tl.ageTitle'))}">${r.age}</strong><small>${esc(r.date)}</small>` : r.date ? `<strong>${esc(r.date)}</strong>` : `<em>${esc(t('tl.dateUnknown'))}</em>`}</span>
       <div class="ev-body">${r.text}${r.value ? `<small>${esc(r.value)}</small>` : ''}${r.place ? `<small>${placeLink(r.place)}</small>` : ''}${r.notes ? `<small>${esc(r.notes)}</small>` : ''}</div>
-      <span class="ev-actions">${ebtn('editEvent', '✎', `data-id="${esc(r.viewId)}" data-ev="${esc(r.id)}" title="Edit event" aria-label="Edit event"`, 'icon')}${ebtn('deleteEvent', '✕', `data-ev="${esc(r.id)}" title="Delete event" aria-label="Delete event"`, 'icon danger')}</span></li>`);
-    return sec('Life events', (items.length ? `<ul class="timeline">${items.join('')}</ul>` : '') +
-      ebtn('addEvent', '+ Add event', `data-id="${esc(p.id)}"`, 'outline wide'));
+      <span class="ev-actions">${ebtn('editEvent', '✎', `data-id="${esc(r.viewId)}" data-ev="${esc(r.id)}" title="${esc(t('btn.editEvent'))}" aria-label="${esc(t('btn.editEvent'))}"`, 'icon')}${ebtn('deleteEvent', '✕', `data-ev="${esc(r.id)}" title="${esc(t('btn.deleteEvent'))}" aria-label="${esc(t('btn.deleteEvent'))}"`, 'icon danger')}</span></li>`);
+    return sec(esc(t('sec.lifeEvents')), (items.length ? `<ul class="timeline">${items.join('')}</ul>` : '') +
+      ebtn('addEvent', esc(t('btn.addEvent')), `data-id="${esc(p.id)}"`, 'outline wide'));
   }
   $('addPersonFooter').addEventListener('click', addPerson);
   details.addEventListener('click', e => {
@@ -992,6 +1009,7 @@
     const p = people.get(id);
     if (!p) return;
     selectedId = id;
+    view = ['person', id];
     if (recenter && id !== startId) { startId = id; refresh('center'); }
     else if (recenter) refresh('center');
 
@@ -1001,30 +1019,30 @@
     const links = ids => ids.map(link).join(', ');
     const yearOf = d => (String(d || '').match(/\d{4}/) || [''])[0];
     const by = yearOf(p.birthday), dy = yearOf(p.deathday);
-    const years = by && dy ? `${by} – ${dy}` : by ? `b. ${by}` : dy ? `d. ${dy}` : '';
+    const years = by && dy ? `${by} – ${dy}` : by ? t('years.born', { y: by }) : dy ? t('years.died', { y: dy }) : '';
     const subtitle = years;
     const familyRows = [
-      ['Parents', links(p.parents)],
-      ['Adopted by', p.adoptions.map(a => `${links(a.parents)}${a.date ? ` <small>(${esc(a.date)})</small>` : ''}`).join('<br>')],
-      ['Siblings', links(siblings.map(s => s.id))],
-      ['Children', links(kids.map(k => k.id))],
-      ['Adopted children', links(adoptedChildrenOf.get(id) || [])],
+      [t('fam.parents'), links(p.parents)],
+      [t('fam.adoptedBy'), p.adoptions.map(a => `${links(a.parents)}${a.date ? ` <small>(${esc(a.date)})</small>` : ''}`).join('<br>')],
+      [t('fam.siblings'), links(siblings.map(s => s.id))],
+      [t('fam.children'), links(kids.map(k => k.id))],
+      [t('fam.adoptedChildren'), links(adoptedChildrenOf.get(id) || [])],
     ].filter(r => r[1]);
     const dl = rs => `<dl>${rs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-    const known = new Set(['id', 'name', 'gender', 'occupation', 'birthday', 'birthplace', 'deathday', 'deathplace',
+    const known = new Set(['id', 'name', 'gender', 'birthday', 'birthplace', 'deathday', 'deathplace',
       'parents', 'notes', 'bio', 'unions', 'spouses', 'surname', 'given', 'display',
-      'occupations', 'adoptiveParents', 'adoptions']);
+      'adoptiveParents', 'adoptions']);
     const extra = Object.entries(p).filter(([k]) => !known.has(k)).map(([k, v]) => [esc(k), esc(v)]);
     const notes = [p.notes, p.bio].filter(Boolean).map(t => `<p>${esc(t)}</p>`).join('') + (extra.length ? dl(extra) : '');
 
-    const genderIcon = { male: ['\u2642', 'Male'], female: ['\u2640', 'Female'] }[p.gender];
+    const genderIcon = { male: ['\u2642', t('gender.male')], female: ['\u2640', t('gender.female')] }[p.gender];
     details.innerHTML = `${personActionsHtml(id)}
       <h2>${esc(p.name)}${genderIcon ? `&nbsp;<span class="gender ${esc(p.gender)}" role="img" aria-label="${genderIcon[1]}" title="${genderIcon[1]}">${genderIcon[0]}</span>` : ''}</h2>
       ${subtitle ? `<p class="subtitle">${subtitle}</p>` : ''}
-      ${familyRows.length ? sec('Family', dl(familyRows)) : ''}
+      ${familyRows.length ? sec(esc(t('sec.family')), dl(familyRows)) : ''}
       ${relationsHtml(p, link)}
       ${lifeEventsHtml(p, link)}
-      ${notes ? sec('Notes', notes) : ''}`;
+      ${notes ? sec(esc(t('sec.notes')), notes) : ''}`;
     details.querySelectorAll('a[data-id]').forEach(a => a.addEventListener('click', () => {
       baseGen = 0; collapsed = new Set(); showPerson(a.dataset.id, true);
     }));
@@ -1033,25 +1051,34 @@
   function showFamily(famId) {
     const u = unions.find(x => x.id === famId);
     if (!u) return;
+    view = ['family', famId];
     const [a, b] = u.partners.map(id => people.get(id));
     const rows = [
-      ['Type', u.implicit ? 'Partnership (no marriage recorded)' : esc(typeLabel(u.type))],
-      ['Date', esc(u.date || '')], ['Place', placeLink(u.place)],
-      ['Ended', esc(u.endDate || '')],
+      [t('f.type'), u.implicit ? esc(t('fam.implicit')) : esc(typeLabel(u.type))],
+      [t('f.date'), esc(u.date || '')], [t('f.place'), placeLink(u.place)],
+      [t('fam.ended'), esc(u.endDate || '')],
     ].filter(r => r[1]);
     const kids = [...new Set(childrenOf.get(u.partners[0]))].filter(c => people.get(c).parents.includes(u.partners[1]))
       .map(c => `<a data-id="${esc(c)}">${esc(people.get(c).name)}</a>`).join(', ');
     details.innerHTML = `<div class="edit-actions top">${u.implicit
-        ? ebtn('recordMarriage', 'Record marriage…', `data-a="${esc(u.partners[0])}" data-b="${esc(u.partners[1])}"`)
-        : ebtn('editMarriage', 'Edit relation', `data-id="${esc(u.id)}"`)}
-        ${u.implicit ? '' : ebtn('deleteMarriage', 'Delete relation', `data-id="${esc(u.id)}"`, 'danger push-right')}</div>
+        ? ebtn('recordMarriage', esc(t('btn.recordMarriage')), `data-a="${esc(u.partners[0])}" data-b="${esc(u.partners[1])}"`)
+        : ebtn('editMarriage', esc(t('btn.editRelation')), `data-id="${esc(u.id)}"`)}
+        ${u.implicit ? '' : ebtn('deleteMarriage', esc(t('btn.deleteRelation')), `data-id="${esc(u.id)}"`, 'danger push-right')}</div>
       <h2>${esc(a.name)}<br>&amp; ${esc(b.name)}</h2>
-      ${sec('Details', `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`)}
-      ${kids ? sec('Children', `<p>${kids}</p>`) : ''}`;
+      ${sec(esc(t('sec.details')), `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`)}
+      ${kids ? sec(esc(t('sec.children')), `<p>${kids}</p>`) : ''}`;
     details.querySelectorAll('a[data-id]').forEach(el => el.addEventListener('click', () => {
       baseGen = 0; collapsed = new Set(); showPerson(el.dataset.id, true);
     }));
   }
+
+  // switching language redraws the details panel in the new language
+  i18n.onChange(() => {
+    if (view[0] === 'person' && people.has(view[1])) showPerson(view[1], false);
+    else if (view[0] === 'family' && unions.some(x => x.id === view[1])) showFamily(view[1]);
+    else if (currentData) details.innerHTML = t('hint.person');
+    else details.innerHTML = t('hint.start');
+  });
 
   loadInitial();
 })();

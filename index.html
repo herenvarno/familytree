@@ -9,15 +9,16 @@
 </head>
 <body>
   <header data-theme="dark">
-    <h1>Family Tree</h1>
+    <h1 data-i18n="app.title">Family Tree</h1>
     <div class="controls">
-      <input id="goto" list="people-list" placeholder="Go to person…" autocomplete="off" aria-label="Go to person">
+      <input id="goto" list="people-list" placeholder="Go to person…" data-i18n-placeholder="goto.placeholder" autocomplete="off" aria-label="Go to person" data-i18n-aria-label="goto.aria">
       <datalist id="people-list"></datalist>
-      <button id="reset" class="btn secondary" type="button">Reset view</button>
-      <label class="btn" role="button">Load JSON… <input type="file" id="file" accept=".json,application/json" hidden></label>
-      <label class="btn" role="button" title="Replace the current family tree with the contents of a GEDCOM file">Import GEDCOM… <input type="file" id="gedcomFile" accept=".ged,.gedcom" hidden></label>
-      <button id="download" class="btn" type="button" title="Download the current family tree as a JSON file">Download JSON</button>
-      <button id="exportGedcom" class="btn" type="button" title="Download the current family tree as a GEDCOM file">Export GEDCOM</button>
+      <button id="reset" class="btn secondary" type="button" data-i18n="btn.reset">Reset view</button>
+      <label class="btn" role="button"><span data-i18n="btn.loadJson">Load JSON…</span> <input type="file" id="file" accept=".json,application/json" hidden></label>
+      <label class="btn" role="button" title="Replace the current family tree with the contents of a GEDCOM file" data-i18n-title="btn.importGedcom.title"><span data-i18n="btn.importGedcom">Import GEDCOM…</span> <input type="file" id="gedcomFile" accept=".ged,.gedcom" hidden></label>
+      <button id="download" class="btn" type="button" title="Download the current family tree as a JSON file" data-i18n-title="btn.download.title" data-i18n="btn.download">Download JSON</button>
+      <button id="exportGedcom" class="btn" type="button" title="Download the current family tree as a GEDCOM file" data-i18n-title="btn.exportGedcom.title" data-i18n="btn.exportGedcom">Export GEDCOM</button>
+      <select id="lang" aria-label="Language" data-i18n-aria-label="lang.label"></select>
     </div>
   </header>
   <dialog id="editDialog" aria-labelledby="editTitle">
@@ -28,30 +29,26 @@
         <p id="editMsg" class="dialog-msg" role="alert"></p>
       </form>
       <footer>
-        <button type="button" id="editCancel" class="btn secondary">Cancel</button>
-        <button type="submit" form="editForm" id="editSubmit" class="btn">Save</button>
+        <button type="button" id="editCancel" class="btn secondary" data-i18n="btn.cancel">Cancel</button>
+        <button type="submit" form="editForm" id="editSubmit" class="btn" data-i18n="btn.save">Save</button>
       </footer>
     </article>
   </dialog>
-  <div id="toasts" aria-label="Messages"></div>
+  <div id="toasts" aria-label="Messages" data-i18n-aria-label="toasts.aria"></div>
   <main>
-    <svg id="tree" role="img" aria-label="Family tree diagram">
+    <svg id="tree" role="img" aria-label="Family tree diagram" data-i18n-aria-label="tree.aria">
       <g id="viewport"><g id="chart"></g></g>
     </svg>
     <aside id="side">
-      <div id="details" aria-live="polite">
-        <p class="hint">Click a person to centre the tree on them and see their details.<br>
-        Click a marriage box for marriage details.<br>
-        Use the [+] / [−] buttons on a box to fold branches.<br>
-        Drag to pan, scroll to zoom.</p>
-      </div>
+      <div id="details" aria-live="polite"></div>
       <div class="side-footer">
-        <button id="addPersonFooter" class="btn outline" type="button" title="Add a new person to the tree">+ Add person</button>
+        <button id="addPersonFooter" class="btn outline" type="button" title="Add a new person to the tree" data-i18n-title="btn.addPerson.title" data-i18n="btn.addPerson">+ Add person</button>
       </div>
     </aside>
   </main>
   <script src="vendor/topola.js"></script>
   <script src="gedcom.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
