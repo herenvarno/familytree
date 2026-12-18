@@ -1,0 +1,147 @@
+/* Look & feel comes from Pico CSS (vendor/pico.min.css). This file only holds app layout and
+   small tweaks; colours use Pico variables. The header is a dark-themed zone (data-theme="dark"). */
+
+/* ---------- "Heritage" palette: overrides of Pico's colour variables ---------- */
+:root[data-theme=light], [data-theme=light] {
+  --pico-color: #2f2a26;
+  --pico-muted-color: #6b6259;
+  --pico-muted-border-color: #e3dccf;
+  --pico-h1-color: #2f2a26; --pico-h2-color: #2f2a26; --pico-h3-color: #2f2a26;
+  --pico-primary: #9c5a2b; --pico-primary-background: #9c5a2b; --pico-primary-border: #9c5a2b;
+  --pico-primary-underline: rgba(156, 90, 43, .5);
+  --pico-primary-hover: #7f4720; --pico-primary-hover-background: #7f4720; --pico-primary-hover-border: #7f4720;
+  --pico-primary-hover-underline: #7f4720;
+  --pico-primary-focus: rgba(156, 90, 43, .3); --pico-primary-inverse: #fff;
+  --pico-secondary: #6b6259; --pico-secondary-background: #6b6259; --pico-secondary-border: #6b6259;
+  --pico-secondary-underline: rgba(107, 98, 89, .5);
+  --pico-secondary-hover: #574f48; --pico-secondary-hover-background: #574f48; --pico-secondary-hover-border: #574f48;
+  --pico-secondary-focus: rgba(107, 98, 89, .3); --pico-secondary-inverse: #fff;
+  --pico-card-background-color: #faf7f2; --pico-card-sectioning-background-color: #faf7f2;
+  --pico-form-element-background-color: #fffdf9; --pico-form-element-border-color: #d6cdbf;
+  --pico-form-element-active-border-color: #9c5a2b; --pico-form-element-focus-color: #9c5a2b;
+  --pico-del-color: #a63232;
+}
+[data-theme=dark] {                                  /* the toolbar */
+  --pico-color: #e8e0d4;
+  --pico-muted-color: #b9afa2;
+  --pico-primary: #d9a371; --pico-primary-background: #a8602d; --pico-primary-border: #a8602d;
+  --pico-primary-hover: #e6b98d; --pico-primary-hover-background: #bd7038; --pico-primary-hover-border: #bd7038;
+  --pico-primary-focus: rgba(217, 163, 113, .35); --pico-primary-inverse: #fff;
+  --pico-secondary: #cfc6ba; --pico-secondary-background: #5f574f; --pico-secondary-border: #5f574f;
+  --pico-secondary-hover: #e8e0d4; --pico-secondary-hover-background: #766c62; --pico-secondary-hover-border: #766c62;
+  --pico-secondary-focus: rgba(207, 198, 186, .35); --pico-secondary-inverse: #fff;
+  --pico-form-element-background-color: #231f1c; --pico-form-element-border-color: #4a423b;
+  --pico-form-element-active-border-color: #d9a371; --pico-form-element-focus-color: #d9a371;
+}
+
+/* denser than Pico's default (which grows with the window width) */
+:root { --pico-font-size: 87.5%; }
+
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ---------- header / toolbar ---------- */
+body > header { display: flex; justify-content: space-between; align-items: center; gap: .75rem 1rem; flex-wrap: wrap;
+  padding: .6rem 1rem; background: #2f2a26; color: var(--pico-color); }
+body > header h1 { font-size: 1.15rem; margin: 0; color: #fff; }
+.controls { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .85rem;
+  --pico-form-element-spacing-vertical: .3rem; --pico-form-element-spacing-horizontal: .65rem; }
+.controls :is(input, select, button, [role=button]) { margin: 0; width: auto; font-size: .85rem; line-height: 1.4; }
+.controls #goto { width: 12rem; }
+.controls label { display: flex; align-items: center; gap: .4rem; margin: 0; }
+.controls label[role=button] { cursor: pointer; }
+
+/* toast messages */
+#toasts { position: fixed; bottom: 1rem; left: calc((100vw - 340px) / 2); transform: translateX(-50%); z-index: 1000;
+  display: flex; flex-direction: column; gap: .5rem; align-items: center; max-width: min(32rem, calc(100vw - 2rem)); pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: flex-start; gap: .75rem; padding: .6rem .6rem .6rem .9rem;
+  background: #2f2a26; color: #f3ede4; border-left: 4px solid #d9a371; border-radius: 6px; font-size: .9rem; line-height: 1.4;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+.toast.error { color: #f3ede4; border-left-color: #e5736f; }
+.toast .toast-close { width: auto; margin: 0; padding: 0 .35rem; background: none; border: 0; box-shadow: none; color: inherit;
+  font-size: 1.2rem; line-height: 1; opacity: .7; }
+.toast .toast-close:is(:hover, :focus) { opacity: 1; background: none; }
+@media (prefers-reduced-motion: no-preference) { .toast { animation: toast-in .15s ease-out; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* ---------- chart + details ---------- */
+main { flex: 1; display: flex; min-height: 0; padding: 0; }
+#tree { flex: 1; width: 100%; height: 100%; cursor: grab; background: #fff; touch-action: none; }
+#tree.dragging { cursor: grabbing; }
+#side { width: 340px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-card-sectioning-background-color); }
+#details { flex: 1; min-height: 0; padding: 1rem; overflow-y: auto; }
+.side-footer { padding: .6rem 1rem; border-top: 1px solid var(--pico-muted-border-color); background: var(--pico-card-sectioning-background-color); }
+.side-footer button { width: 100%; margin: 0; }
+#details h2 { font-size: 1.45rem; line-height: 1.25; margin: 0 0 .25rem; }
+.gender { font-weight: 400; margin-left: .15em; white-space: nowrap; }
+.gender.male { color: #2f5d86; }
+.gender.female { color: #a04a5d; }
+.subtitle { margin: 0 0 .75rem; color: var(--pico-muted-color); }
+.info-section { margin: 1.25rem 0 0; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 1.9rem;
+  margin: 0 0 .6rem; padding-bottom: .3rem; border-bottom: 1px solid var(--pico-muted-border-color); }
+#details .section-head h3 { margin: 0; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--pico-color); }
+#details .info-section p { margin: 0 0 .5rem; }
+#details dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .9rem; margin: 0; }
+#details dt { font-weight: 600; color: var(--pico-muted-color); }
+#details dd { margin: 0; }
+#details a { cursor: pointer; }
+#details hr { margin: .4rem 0; }
+.hint { color: var(--pico-muted-color); line-height: 1.5; }
+.error { color: var(--pico-del-color); }
+
+.edit-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin: .75rem 0; }
+.edit-actions.top { margin: 0 0 .9rem; padding-bottom: .75rem; border-bottom: 1px solid var(--pico-muted-border-color); }
+#details .edit-actions .push-right { margin-left: auto; }
+#details button { margin: 0; width: auto; padding: .2rem .6rem; font-size: .78rem; }
+.rel-list { list-style: none; margin: 0; padding: 0; }
+.rel-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; margin: .6rem 0;
+  padding: .15rem 0 .15rem .7rem; border-left: 3px solid var(--pico-primary); }
+.rel-list > li > div { flex: 1; min-width: 0; }
+.rel-list small { display: block; color: var(--pico-muted-color); }
+.rel-actions { display: inline-flex; gap: .3rem; flex-shrink: 0; }
+
+/* red "danger" button (Pico has no built-in one) */
+.btn.danger { --pico-background-color: #a63232; --pico-border-color: #a63232; --pico-color: #fff; }
+.btn.danger:is(:hover, :active, :focus) { --pico-background-color: #862525; --pico-border-color: #862525; --pico-color: #fff; }
+
+/* ---------- dialogs ---------- */
+dialog > article { width: min(36rem, 94vw); max-height: 92vh; overflow-y: auto; --pico-block-spacing-vertical: 1.1rem; --pico-block-spacing-horizontal: 1.25rem; }
+dialog label { margin: 0 0 .6rem; }
+dialog :is(input:not([type=checkbox]), select) { margin: .25rem 0 0; }
+#editFields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .9rem; }
+#editFields > label.wide { grid-column: 1 / -1; }
+dialog > article > header h2 { margin: 0; font-size: 1.2rem; }
+dialog > article > footer { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }
+dialog > article > footer > button.btn { margin: 0; width: auto; flex: 0 0 auto; }
+.dialog-msg { color: var(--pico-del-color); min-height: 1.2em; margin: 0; font-size: .85rem; }
+.req { color: var(--pico-del-color); }
+#details button.wide { width: 100%; padding: .4rem .6rem; font-size: .85rem; margin-top: .25rem; }
+
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { position: relative; display: grid; grid-template-columns: 1.5rem 5.2rem 1fr auto; gap: .5rem; margin: 0;
+  padding: .45rem .3rem; border-radius: 6px; --ev-color: var(--pico-primary); }
+.timeline li.linked::after { content: ''; position: absolute; left: calc(1rem - 1px); top: 1.95rem; bottom: -.55rem; width: 2px;
+  background: var(--pico-muted-border-color); }   /* timeline line down to the next dated event's badge */
+.timeline li:hover, .timeline li:focus-within { background: rgba(156, 90, 43, .07); }
+.timeline .ev-mark { width: 1.4rem; height: 1.4rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: .8rem; line-height: 1; color: var(--ev-color); background: transparent; border: 2px solid var(--ev-color); margin-top: .1rem; box-sizing: border-box; }
+.timeline .ev-date { color: var(--pico-muted-color); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.timeline .ev-date strong { display: block; font-weight: 600; font-size: 1rem; color: var(--pico-primary); }
+.timeline .ev-date small { font-size: .72rem; font-weight: 400; }
+.timeline .ev-date em { font-weight: 400; font-size: .85em; }
+.timeline small { display: block; color: var(--pico-muted-color); }
+.timeline .ev-body { min-width: 0; }
+.ev-birth { --ev-color: #4f8a5b; }
+.ev-childbirth { --ev-color: #7fae88; }
+.ev-death { --ev-color: #5c5560; }
+.ev-union { --ev-color: #b8506b; }
+.ev-separation { --ev-color: #c98a9a; }
+.ev-adoption { --ev-color: #4b7fa8; }
+.ev-occupation { --ev-color: #b8892f; }
+.ev-move { --ev-color: #7a6aa8; }
+.ev-actions { display: inline-flex; gap: .2rem; align-items: flex-start; opacity: 0; transition: opacity .12s; }
+.timeline li:hover .ev-actions, .timeline li:focus-within .ev-actions { opacity: 1; }
+@media (hover: none) { .ev-actions { opacity: 1; } }   /* touch screens have no hover */
+#details .btn.icon { width: 1.6rem; height: 1.6rem; padding: 0; margin: 0; font-size: .8rem; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }

@@ -1,0 +1,13 @@
+{
+  "name": "familytree",
+  "private": true,
+  "description": "Interactive family tree viewer (pure client side, no server needed)",
+  "scripts": {
+    "build:vendor": "esbuild vendor-src/topola-entry.js --bundle --minify --format=iife --global-name=topola --outfile=vendor/topola.js && cp node_modules/@picocss/pico/css/pico.blue.min.css vendor/pico.min.css"
+  },
+  "devDependencies": {
+    "@picocss/pico": "2.1.1",
+    "esbuild": "0.28.2",
+    "topola": "4.1.0"
+  }
+}
